@@ -44,3 +44,33 @@ and `validate_usage` (stdlib-only, deterministic). See `tests/test_contract.py` 
 - **Completeness:** `complete` = all four core metrics non-null; `partial` = at least one (not all) core metric non-null; `unavailable` = all four core metrics null and `source=unavailable`.
 - **Zero vs null:** `0` is a reported value; `null` means not reported.
 - **Terminology:** use `complete provider-reported usage`, never `verified usage` (no independent verification exists).
+- **Optional `correlation` object (ASES-B1-WU-D, additive):** a record may carry
+  an optional `correlation` object with any of `project_id`, `orchestration_id`,
+  `execution_id`, `session_id` — identifiers letting a human/analytics system
+  group records across systems, without affecting what the pipeline computes.
+  No schema change was needed: `schemas/usage.json` already declares
+  `"additionalProperties": true`, and `validate_usage` has no reject-unknown-key
+  check, so `correlation` was already structurally permitted before this
+  documentation existed.
+
+  `correlation` is carried but **never interpreted** by `validate_usage`,
+  `aggregator.usage_signature`, `aggregator.resolve_request`, or
+  `evaluator.evaluate`:
+  - `usage_signature` builds its identity/dedup tuple from named fields
+    (`request_id`, `work_unit_id`, `provider_id` + the 4 core + 2 optional
+    metrics) only — `correlation` is never read.
+  - `resolve_request` compares records solely via `usage_signature()`.
+  - `evaluate` never receives a raw usage record at all; it only sees the
+    aggregate's prepared `total_tokens`/`total_cost_usd`/`completeness` input,
+    which never carries `correlation`.
+  - A record with `correlation` absent behaves byte-identically to a record
+    that never had this documentation.
+
+  **Do not treat `correlation.project_id` as authoritative project
+  membership.** It is self-reported, optional metadata; any future
+  project-scoped budget aggregation (FD-4, not activated) must independently
+  re-derive/validate project membership against an authoritative record
+  before using it for any `ALLOW`/`BLOCK` decision — never trust a
+  self-reported correlation value for budget scoping. No adapter in this
+  repository is required to populate `correlation`; population remains
+  optional and adapter-chosen.

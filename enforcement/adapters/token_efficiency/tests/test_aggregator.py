@@ -198,5 +198,79 @@ class EvidenceDeterminismTests(unittest.TestCase):
         self.assertEqual(m3["completeness"], "complete")
 
 
+class CorrelationEnvelopeTests(unittest.TestCase):
+    """ASES-B1-WU-D: correlation is additive, carried but never interpreted
+    by usage_signature/resolve_request (and, by construction, evaluate)."""
+
+    def test_usage_signature_unaffected_by_correlation(self):
+        base = A.usage_signature(usage())
+        with_corr = A.usage_signature(usage(correlation={"project_id": "proj-ases",
+                                                           "orchestration_id": "orch-9f2",
+                                                           "execution_id": "exec-55",
+                                                           "session_id": "sess-abc"}))
+        self.assertEqual(base, with_corr)
+
+    def test_usage_signature_unaffected_by_differing_correlation_values(self):
+        """Two records differing ONLY in correlation values must still produce
+        the identical signature -- correlation carries no identity weight."""
+        sig_a = A.usage_signature(usage(correlation={"project_id": "proj-a"}))
+        sig_b = A.usage_signature(usage(correlation={"project_id": "proj-b", "session_id": "sess-z"}))
+        self.assertEqual(sig_a, sig_b)
+
+    def test_resolve_request_identical_with_or_without_correlation(self):
+        without = [usage(), usage()]
+        with_corr = [usage(correlation={"project_id": "proj-ases"}),
+                     usage(correlation={"project_id": "proj-ases", "session_id": "sess-abc"})]
+        status_a, rec_a, conflicts_a = A.resolve_request(without)
+        status_b, rec_b, conflicts_b = A.resolve_request(with_corr)
+        self.assertEqual(status_a, status_b)
+        self.assertEqual(conflicts_a, conflicts_b)
+        self.assertEqual(status_a, "complete")
+
+    def test_resolve_request_does_not_create_false_conflict_from_correlation(self):
+        """Records with identical usage values but DIFFERING correlation must
+        still dedup to 'complete', never spuriously 'conflicted'."""
+        status, rec, conflicts = A.resolve_request([
+            usage(correlation={"project_id": "proj-a", "session_id": "sess-1"}),
+            usage(correlation={"project_id": "proj-b", "session_id": "sess-2"}),
+        ])
+        self.assertEqual(status, "complete")
+        self.assertEqual(conflicts, [])
+
+    def test_aggregate_identical_decision_with_or_without_correlation(self):
+        """Full aggregate() pipeline: a record set with correlation present
+        must produce an identical snapshot (aside from aggregate_id/
+        generated_utc) and an identical downstream evaluate() decision,
+        compared to the equivalent record set without correlation."""
+        from token_efficiency import evaluator as E
+        policy = {"schema": "ases-budget-policy/1", "policy_id": "p1", "policy_version": "1",
+                  "scope": "work-unit", "metric": "tokens",
+                  "warning_threshold": 100, "block_threshold": 1000}
+
+        snap_without = A.aggregate(recs(usage(request_id="r1"), usage(request_id="r2")), SCOPE)
+        snap_with = A.aggregate(recs(
+            usage(request_id="r1", correlation={"project_id": "proj-ases", "orchestration_id": "orch-1"}),
+            usage(request_id="r2", correlation={"project_id": "proj-ases", "orchestration_id": "orch-2"}),
+        ), SCOPE)
+
+        for key in ("complete_totals", "completeness_status", "conflicts", "invalid_inputs", "m3_input"):
+            self.assertEqual(snap_without[key], snap_with[key],
+                             "snapshot field %r must be identical regardless of correlation" % key)
+
+        d_without = E.evaluate(policy, snap_without["m3_input"], policy_ref="p.json")
+        d_with = E.evaluate(policy, snap_with["m3_input"], policy_ref="p.json")
+        for key in ("decision", "reason", "measured_value", "admits_next"):
+            self.assertEqual(d_without[key], d_with[key],
+                             "decision field %r must be identical regardless of correlation" % key)
+
+    def test_correlation_absent_byte_identical_to_pre_wu_d_behavior(self):
+        """A record with correlation entirely absent must behave exactly as
+        before -- this is a regression guard, not a new behavior."""
+        snap = A.aggregate(recs(usage()), SCOPE)
+        self.assertEqual(snap["complete_totals"]["total_tokens"], 10)
+        self.assertEqual(snap["completeness_status"], "complete")
+        self.assertNotIn("correlation", snap["m3_input"])
+
+
 if __name__ == "__main__":
     unittest.main()

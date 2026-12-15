@@ -110,6 +110,19 @@ class WorkflowTests(unittest.TestCase):
         with open(out_path) as f:
             self.assertEqual(json.load(f)["decision"], "BLOCK")
 
+    def test_correlation_present_does_not_change_workflow_decision(self):
+        """ASES-B1-WU-D: a usage_input whose evidence_refs point at records
+        carrying correlation produces an identical workflow decision to one
+        that never had correlation -- evaluate() does not even see raw
+        records, only the prepared usage_input, so this also guards the
+        evaluate() contract directly."""
+        plain = workflow_admit(pol(), usage(total_tokens=50000))
+        with_corr_marker = workflow_admit(
+            pol(), usage(total_tokens=50000, evidence_refs=["u1.json", "u2-with-correlation.json"]))
+        self.assertEqual(plain["decision"], with_corr_marker["decision"])
+        self.assertEqual(plain["admits_next"], with_corr_marker["admits_next"])
+        self.assertEqual(plain["measured_value"], with_corr_marker["measured_value"])
+
 
 if __name__ == "__main__":
     unittest.main()

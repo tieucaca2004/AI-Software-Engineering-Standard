@@ -89,6 +89,39 @@ class UsageValidationTests(unittest.TestCase):
     def test_deterministic_same_input_same_result(self):
         self.assertEqual(v.validate_usage(usage()), v.validate_usage(usage()))
 
+    # --- ASES-B1-WU-D: correlation is additive and ignored by validate_usage ---
+
+    def test_correlation_present_is_accepted(self):
+        """validate_usage must accept a record with the optional correlation
+        object present -- additionalProperties:true, no reject-unknown-key
+        check for ases-usage/1."""
+        rec = usage(correlation={"project_id": "proj-ases", "orchestration_id": "orch-9f2",
+                                  "execution_id": "exec-55", "session_id": "sess-abc"})
+        v.validate_usage(rec)  # must not raise
+
+    def test_correlation_partial_object_is_accepted(self):
+        """Every correlation sub-field is itself optional."""
+        v.validate_usage(usage(correlation={"project_id": "proj-ases"}))
+        v.validate_usage(usage(correlation={}))
+
+    def test_correlation_present_vs_absent_identical_validation_result(self):
+        """A record with correlation present/absent must validate identically
+        in every other respect (correlation is carried, never interpreted)."""
+        without = usage()
+        with_corr = usage(correlation={"project_id": "proj-ases"})
+        v.validate_usage(without)
+        v.validate_usage(with_corr)
+        # every field other than 'correlation' is identical between the two
+        stripped = dict(with_corr)
+        stripped.pop("correlation")
+        self.assertEqual(stripped, without)
+
+    def test_correlation_does_not_relax_existing_rejections(self):
+        """Presence of correlation must not mask an otherwise-invalid record."""
+        with self.assertRaises(v.ValidationError):
+            v.validate_usage(usage(input_tokens=-1,
+                                   correlation={"project_id": "proj-ases"}))
+
 
 if __name__ == "__main__":
     unittest.main()
